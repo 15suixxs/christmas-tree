@@ -1,0 +1,17 @@
+{
+  "name": "光粒子圣诞树 · Merry Christmas",
+  "short_name": "圣诞树",
+  "description": "一棵会呼吸的粒子圣诞树：点灯、挂照片、许愿，把祝福接力下去。",
+  "lang": "zh-CN",
+  "id": "./index.html",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#020604",
+  "theme_color": "#020604",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
