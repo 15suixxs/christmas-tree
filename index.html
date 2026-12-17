@@ -102,25 +102,40 @@
     text-align:center;pointer-events:none;width:min(920px,92vw);
   }
   .eyebrow{
-    margin:0 0 13px;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+    margin:0 0 15px;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
     font-size:10px;line-height:1.4;letter-spacing:.52em;color:var(--gold);
-    text-transform:uppercase;white-space:nowrap
+    text-transform:uppercase;white-space:nowrap;
+    display:flex;align-items:center;justify-content:center;gap:16px;
+    animation:heroIn 1.1s cubic-bezier(.22,.8,.3,1) .55s both
   }
+  .eyebrow::before,.eyebrow::after{
+    content:"";height:1px;width:clamp(28px,6vw,64px);
+    background:linear-gradient(90deg,transparent,rgba(232,189,114,.55))
+  }
+  .eyebrow::after{background:linear-gradient(90deg,rgba(232,189,114,.55),transparent)}
   .eyebrow b{font-weight:400;color:var(--ink);letter-spacing:.14em}
   h1{
-    margin:0;font-weight:400;font-size:clamp(40px,6.1vw,88px);line-height:.86;
-    letter-spacing:-.035em;text-shadow:0 10px 60px rgba(0,0,0,.55)
+    margin:0;font-weight:400;font-size:clamp(40px,6.1vw,88px);line-height:.88;
+    letter-spacing:-.02em;text-shadow:0 10px 60px rgba(0,0,0,.55)
   }
-  h1 .merry{display:block;color:#f7ecd1;font-style:normal}
+  h1 .merry{display:block;color:#f7ecd1;font-style:normal;letter-spacing:.14em;text-indent:.14em;
+    animation:heroIn 1.2s cubic-bezier(.22,.8,.3,1) .75s both}
   h1 .christmas{
     display:block;margin-top:.07em;font-style:italic;
     background:linear-gradient(180deg,var(--hero-a) 0%,var(--hero-b) 33%,var(--hero-c) 65%,var(--hero-d) 100%);
     -webkit-background-clip:text;background-clip:text;color:transparent;
-    filter:drop-shadow(0 0 24px rgba(232,189,114,.18))
+    filter:drop-shadow(0 0 24px rgba(232,189,114,.18));
+    animation:heroIn 1.3s cubic-bezier(.22,.8,.3,1) .95s both
   }
+  @keyframes heroIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
   .message{
-    margin:10px auto 0;max-width:680px;color:var(--muted);
-    font-size:clamp(12px,1.25vw,15px);line-height:1.8;letter-spacing:.16em
+    margin:16px auto 0;max-width:680px;color:var(--muted);
+    font-size:clamp(12px,1.25vw,15px);line-height:1.9;letter-spacing:.22em;text-indent:.22em;
+    animation:heroIn 1.2s cubic-bezier(.22,.8,.3,1) 1.25s both
+  }
+  .message::before{
+    content:"✦";display:block;margin:0 auto 10px;font-size:9px;letter-spacing:0;text-indent:0;
+    color:rgba(232,189,114,.75);text-shadow:0 0 12px rgba(255,216,135,.8)
   }
   .hint{
     position:fixed;left:50%;bottom:max(22px,env(safe-area-inset-bottom));z-index:5;
@@ -392,6 +407,7 @@
   }
   @media (prefers-reduced-motion:reduce){
     .loader-star{animation:none}
+    .eyebrow,h1 .merry,h1 .christmas,.message{animation:none}
     *{scroll-behavior:auto!important}
   }
 </style>
@@ -557,6 +573,7 @@
     pointers: new Map(),
     pinchDist: 0, pinchZoom: 1,
     burstAt: 0, burstEase: 0,
+    introAt: 0, yawVel: 0, pitchVel: 0, lastDragT: 0,
     snow: true,
     autoRotate: true,
     gestureOn: false,
@@ -606,6 +623,25 @@
   const spriteFor = hex => sprites[hex] || (sprites[hex] = makeSprite(hex));
 
   const REDUCED = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  // ---- 开场点亮仪式：星星先亮，粒子自下而上逐层点亮（约1.6s）----
+  const INTRO_MS = 1600;
+  const smooth01 = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+  function introT(now) {
+    if (REDUCED || !state.introAt) return 1;
+    return clamp((now - state.introAt) / INTRO_MS, 0, 1);
+  }
+  // y: 粒子高度；返回 0..1 点亮程度。星星在 t=0 先亮，树体从 t=.14 起自下而上。
+  function introFactor(y, now) {
+    const t = introT(now);
+    if (t >= 1) return 1;
+    const layer = clamp((y + TREE.height / 2) / TREE.height, 0, 1);
+    return smooth01((t - .14 - layer * .58) / .28);
+  }
+  function starIntro(now) {
+    const t = introT(now);
+    return t >= 1 ? 1 : smooth01(t / .22);
+  }
 
   // ---- Theme palettes -------------------------------------------------
   // 树体/灯光/雪花/星光/背景都由这里取色，切换主题时只换调色板，不改粒子结构。
@@ -863,7 +899,29 @@
   }
 
   // ================= Little traditions =================
-  const DEFAULT_MSG = '愿所有美好，都如约而至。';
+  // 每天一句不同的祝福（按一年中的第几天轮换；用户自定义过则不覆盖）
+  const DAILY_BLESSINGS = [
+    '愿所有美好，都如约而至。',
+    '把日子过成喜欢的样子，慢慢来。',
+    '今晚的星光，替你把愿望收好。',
+    '平安喜乐，岁岁常欢愉。',
+    '愿你被世界温柔以待，也温柔待世界。',
+    '所念皆星河，所愿皆成真。',
+    '围巾裹紧，热饮趁热，日子趁暖。',
+    '今年辛苦啦，剩下的交给好运。',
+    '心有暖阳，何惧冬长。',
+    '慢慢来，会很好的。',
+    '愿明年的你，比今年更喜欢自己。',
+    '此刻即礼物，珍惜眼前人。',
+    '好运常在，烦恼走开。',
+    '愿所有等待，都有回音。'
+  ];
+  function dailyBlessing(date = new Date()) {
+    const start = new Date(date.getFullYear(), 0, 0);
+    const day = Math.floor((date - start) / 86400000);
+    return DAILY_BLESSINGS[day % DAILY_BLESSINGS.length];
+  }
+  const DEFAULT_MSG = dailyBlessing();
   const WISH_LINES = [
     '万事胜意', '平安喜乐', '岁岁常欢愉', '所愿皆成真', '好运常在', '此刻即礼物',
     '被世界温柔以待', '心有暖阳', '所念皆星河', '慢慢来，会很好', '今年辛苦啦',
@@ -913,7 +971,7 @@
       const short = name.length > 4 ? name.slice(0, 4) : name;
       cands.push(`愿${short}平安`, `${short}的好运签`, `${short}·万事胜意`, `陪${short}过冬`, `${short}的星愿`);
     }
-    cands.push(...WISH_SCENES[wishReplySlot()], ...WISH_LUCK);
+    cands.push(dailyBlessing().replace(/[，。]$/, ''), ...WISH_SCENES[wishReplySlot()], ...WISH_LUCK);
     const fresh = cands.filter(t => !used.includes(t));
     if (fresh.length) return pickOne(fresh);
     const pool = WISH_LINES.filter(t => !used.includes(t));
@@ -1315,6 +1373,46 @@
     g.lineWidth = 1;
     g.strokeRect(54, 54, PW - 108, PH - 108);
 
+    // 四角 L 形金色角饰
+    g.strokeStyle = rgba(THEME.star.mid, .85);
+    g.lineWidth = 3;
+    const corner = (x, y, dx, dy) => {
+      g.beginPath();
+      g.moveTo(x + dx * 46, y); g.lineTo(x, y); g.lineTo(x, y + dy * 46);
+      g.stroke();
+    };
+    corner(42, 42, 1, 1); corner(PW - 42, 42, -1, 1);
+    corner(42, PH - 42, 1, -1); corner(PW - 42, PH - 42, -1, -1);
+
+    // 右上角邮戳式小圆章：星星 + 年份
+    g.save();
+    g.translate(PW - 150, 150);
+    g.rotate(.18);
+    g.strokeStyle = rgba(THEME.star.mid, .55);
+    g.lineWidth = 1.6;
+    g.beginPath(); g.arc(0, 0, 52, 0, TAU); g.stroke();
+    g.strokeStyle = rgba(THEME.star.mid, .3);
+    g.beginPath(); g.arc(0, 0, 44, 0, TAU); g.stroke();
+    g.fillStyle = rgba(THEME.star.halo, .9);
+    starPath(g, 17); g.fill();
+    g.textAlign = 'center';
+    g.fillStyle = rgba(THEME.star.mid, .8);
+    g.font = '500 15px ui-sans-serif, system-ui, sans-serif';
+    if ('letterSpacing' in g) g.letterSpacing = '3px';
+    g.fillText('2026', 0, 36);
+    g.restore();
+    if ('letterSpacing' in g) g.letterSpacing = '0px';
+
+    // 确定性小雪点（不用随机，保证每次导出一致）
+    g.fillStyle = 'rgba(255,250,235,.5)';
+    for (let i = 0; i < 90; i++) {
+      const sx = ((i * 173) % 940) + 70, sy = ((i * 311) % 1300) + 70;
+      const sr = 1 + ((i * 7) % 3) * .7;
+      g.globalAlpha = .12 + ((i * 13) % 10) / 28;
+      g.beginPath(); g.arc(sx, sy, sr, 0, TAU); g.fill();
+    }
+    g.globalAlpha = 1;
+
     g.textAlign = 'center';
     const name = toName.textContent === 'YOU' ? 'YOU' : toName.textContent;
     if ('letterSpacing' in g) g.letterSpacing = '7px';
@@ -1347,8 +1445,24 @@
       my += 50;
     }
 
+    // 祝福语下方的细线 + 菱形分隔
+    const divY = my + 6;
+    const divGrad = g.createLinearGradient(PW / 2 - 170, 0, PW / 2 + 170, 0);
+    divGrad.addColorStop(0, rgba(THEME.star.mid, 0));
+    divGrad.addColorStop(.5, rgba(THEME.star.mid, .65));
+    divGrad.addColorStop(1, rgba(THEME.star.mid, 0));
+    g.strokeStyle = divGrad;
+    g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(PW / 2 - 170, divY); g.lineTo(PW / 2 - 18, divY); g.stroke();
+    g.beginPath(); g.moveTo(PW / 2 + 18, divY); g.lineTo(PW / 2 + 170, divY); g.stroke();
+    g.save();
+    g.translate(PW / 2, divY); g.rotate(Math.PI / 4);
+    g.fillStyle = rgba(THEME.star.halo, .95);
+    g.fillRect(-5, -5, 10, 10);
+    g.restore();
+
     const d = new Date();
-    const date = `${d.getFullYear()} · ${String(d.getMonth() + 1).padStart(2, '0')} · ${String(d.getDate()).padStart(2, '0')}`;
+    const date = `${d.getFullYear()} · ${String(d.getMonth() + 1).padStart(2, '0')} · ${String(d.getDate()).padStart(2, '0')} · ${'SUN MON TUE WED THU FRI SAT'.split(' ')[d.getDay()]}`;
     g.font = '400 18px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
     g.fillStyle = 'rgba(248,239,217,.42)';
     if ('letterSpacing' in g) g.letterSpacing = '5px';
@@ -1548,18 +1662,18 @@
   function makeSnow() {
     snowBack = []; snowFront = [];
     const mobile = W < 700;
-    const count = mobile ? 150 : 260;
+    const count = mobile ? 170 : 300;
     for (let i = 0; i < count; i++) {
-      const back = i < count * .62;
-      const flake = {
-        x: rand(-520, 520),
-        y: rand(-360, 420),
-        z: rand(-250, 260),
-        size: rand(.55, 1.9),
-        vy: rand(5, 22),
-        sway: rand(.25, 1.2),
-        phase: rand(0, TAU),
-        warm: Math.random() < .16
+      // 远景雪：小、慢、淡；近景雪：大、快、亮，层次拉开
+      const back = i < count * .66;
+      const flake = back ? {
+        x: rand(-560, 560), y: rand(-360, 420), z: rand(-280, 40),
+        size: rand(.4, 1.05), vy: rand(4, 11), depth: .45,
+        sway: rand(.2, .8), phase: rand(0, TAU), warm: Math.random() < .12
+      } : {
+        x: rand(-560, 560), y: rand(-360, 420), z: rand(60, 300),
+        size: rand(1.15, 2.6), vy: rand(13, 30), depth: 1,
+        sway: rand(.5, 1.4), phase: rand(0, TAU), warm: Math.random() < .2
       };
       (back ? snowBack : snowFront).push(flake);
     }
@@ -1632,26 +1746,68 @@
   }
 
   function drawFloor(now) {
+    const base = project(0, -TREE.height / 2, 0);
+    const breathe = .5 + .5 * Math.sin(now * .00085);
+    const intro = introFactor(-TREE.height / 2, now);
+    // 树下接触阴影（先压暗，倒影才站得住）
+    ctx.save();
+    const shadow = ctx.createRadialGradient(base.x, base.y + 14, 4, base.x, base.y + 14, Math.min(W, H) * .30);
+    shadow.addColorStop(0, 'rgba(0,0,0,.5)');
+    shadow.addColorStop(.6, 'rgba(0,0,0,.22)');
+    shadow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = shadow;
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y + 14, Math.min(W, H) * .30, Math.min(W, H) * .075, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const glow = ctx.createRadialGradient(W * .5, H * .88, 4, W * .5, H * .88, Math.min(W * .42, H * .34));
-    const pulse = .88 + .12 * Math.sin(now * .0011);
-    glow.addColorStop(0, rgba(THEME.aura.floorGold, .12 * pulse));
-    glow.addColorStop(.25, rgba(THEME.aura.floorGreen, .055));
-    glow.addColorStop(.65, rgba(THEME.aura.mid, .025));
+    // 呼吸光晕：半径与亮度同相位缓慢涨落
+    const r = Math.min(W * .42, H * .34) * (.94 + breathe * .1);
+    const glow = ctx.createRadialGradient(W * .5, H * .88, 4, W * .5, H * .88, r);
+    const pulse = .82 + .26 * breathe;
+    glow.addColorStop(0, rgba(THEME.aura.floorGold, .13 * pulse * intro));
+    glow.addColorStop(.25, rgba(THEME.aura.floorGreen, .06 * pulse * intro));
+    glow.addColorStop(.65, rgba(THEME.aura.mid, .025 * intro));
     glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(0, H * .55, W, H * .45);
+
+    // 倒影感：树身在地面拉出一道向下渐隐的锥形光影 + 几条闪烁光纹
+    const reflH = Math.min(H * .2, 170);
+    const reflW = Math.min(W, H) * .17 * state.zoom;
+    const refl = ctx.createLinearGradient(0, base.y, 0, base.y + reflH);
+    refl.addColorStop(0, rgba(THEME.aura.floorGreen, .16 * intro * (.8 + breathe * .35)));
+    refl.addColorStop(.45, rgba(THEME.aura.floorGold, .07 * intro));
+    refl.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = refl;
+    ctx.beginPath();
+    ctx.moveTo(base.x - reflW, base.y + 6);
+    ctx.lineTo(base.x + reflW, base.y + 6);
+    ctx.lineTo(base.x + reflW * .34, base.y + reflH);
+    ctx.lineTo(base.x - reflW * .34, base.y + reflH);
+    ctx.closePath();
+    ctx.fill();
+    for (let i = 0; i < 7; i++) {
+      const fy = base.y + 14 + i * reflH / 7.5;
+      const fw = reflW * (1 - i / 10) * (.55 + .3 * Math.sin(now * .0016 + i * 1.9));
+      ctx.globalAlpha = (.05 + .05 * Math.sin(now * .0021 + i * 2.4)) * intro;
+      ctx.fillStyle = i % 2 ? THEME.aura.floorGold : THEME.aura.floorGreen;
+      ctx.fillRect(base.x - fw / 2, fy, fw, 1.6);
+    }
+    ctx.globalAlpha = 1;
     ctx.restore();
   }
 
   function drawAura(now) {
     const c = project(0, 20, 0);
-    const r = Math.min(W, H) * .34;
+    const breathe = .5 + .5 * Math.sin(now * .00085 + .9);
+    const r = Math.min(W, H) * .34 * (.95 + breathe * .09);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, r);
-    const pulse = .9 + .1 * Math.sin(now * .0009);
+    const pulse = (.84 + .24 * breathe) * (.25 + .75 * introFactor(0, now));
     g.addColorStop(0, rgba(THEME.aura.core, .18 * pulse));
     g.addColorStop(.35, rgba(THEME.aura.mid, .09));
     g.addColorStop(.7, rgba(THEME.aura.far, .035));
@@ -1671,11 +1827,14 @@
     for (const s of list) {
       const p = project(s.x, s.y, s.z);
       if (p.x < -30 || p.x > W + 30 || p.y < -30 || p.y > H + 30) continue;
-      const a = clamp((storm ? .42 : .24) + .34 * (s.size / 1.9) + (storm ? .16 : 0), 0, 1);
+      const depth = s.depth || .7;
+      const a = clamp(((storm ? .42 : .24) + .34 * (s.size / 1.9) + (storm ? .16 : 0)) * (.45 + depth * .75), 0, 1);
       ctx.globalAlpha = a;
-      const size = Math.max(1.2, s.size * p.s * 5.4) * (storm ? 1.18 : 1);
+      const size = Math.max(1, s.size * p.s * 5.4) * (storm ? 1.18 : 1);
       const color = s.warm ? THEME.palette.snowWarm : THEME.palette.snowCool;
-      ctx.drawImage(spriteFor(color), p.x - size / 2, p.y - size / 2, size, size);
+      // 近景雪略带下落拉伸，远景保持圆润
+      const stretch = 1 + depth * .35;
+      ctx.drawImage(spriteFor(color), p.x - size / 2, p.y - size * stretch / 2, size, size * stretch);
     }
     ctx.restore();
   }
@@ -1697,10 +1856,12 @@
       const bz = p.z + (p.bz || 0) * burst + p.sz * sc;
       const pr = project(bx, by, bz);
       if (pr.x < -20 || pr.x > W + 20 || pr.y < -20 || pr.y > H + 20) continue;
+      const lit = introFactor(p.y, now);
+      if (lit <= .01) continue;
       const tw = .78 + .22 * Math.sin(now * .001 * p.twSpeed + p.tw);
-      ctx.globalAlpha = clamp(p.alpha * tw * bodyBoost * (1 - (pr.z - 920) / 1300), .08, .9);
+      ctx.globalAlpha = clamp(p.alpha * tw * bodyBoost * (1 - (pr.z - 920) / 1300), .08, .9) * lit;
       ctx.fillStyle = p.color;
-      const sz = Math.max(.55, p.size * pr.s * 1.1);
+      const sz = Math.max(.55, p.size * pr.s * 1.1) * (.55 + .45 * lit);
       ctx.fillRect(pr.x - sz / 2, pr.y - sz / 2, sz, sz);
     }
     ctx.restore();
@@ -1719,11 +1880,27 @@
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const { p, pr } of drawList) {
+      const lit = introFactor(p.y, now);
+      if (lit <= .01) continue;
       const tw = .68 + .32 * Math.sin(now * .001 * p.twSpeed + p.tw);
       const depth = clamp(1.16 - (pr.z - 920) / 560, .36, 1.1);
-      const size = p.size * pr.s * 5.7 * glowBoost;
-      ctx.globalAlpha = clamp(p.alpha * tw * depth * .95, .08, 1);
+      // 点亮瞬间微微过曝，像灯泡刚通电
+      const flare = lit < 1 ? 1 + Math.sin(lit * Math.PI) * .7 : 1;
+      const size = p.size * pr.s * 5.7 * glowBoost * (.6 + .4 * lit) * flare;
       const sprite = spriteFor(p.color);
+      // 爆开拖尾：沿飞出方向留两道渐隐残影（只在burst期间）
+      if (burst > .04 && (p.bx || p.by || p.bz)) {
+        for (const [k, aMul] of [[.78, .3], [.55, .16]]) {
+          const tp = project(
+            p.x + (p.bx || 0) * burst * k + p.sx * sc,
+            p.y + (p.by || 0) * burst * k + p.sy * sc,
+            p.z + (p.bz || 0) * burst * k + p.sz * sc);
+          const ts = size * (0.55 + 0.3 * k);
+          ctx.globalAlpha = clamp(p.alpha * tw * depth, .08, 1) * aMul * burst * lit;
+          ctx.drawImage(sprite, tp.x - ts / 2, tp.y - ts / 2, ts, ts);
+        }
+      }
+      ctx.globalAlpha = clamp(p.alpha * tw * depth * .95, .08, 1) * lit;
       ctx.drawImage(sprite, pr.x - size / 2, pr.y - size / 2, size, size);
       if (p.kind === 'bauble') {
         const core = p.size * pr.s * .62;
@@ -1746,15 +1923,19 @@
     const burst = state.burstEase;
     const top = project(0, TREE.height / 2 + 34 + burst * 60, 0);
     const st = THEME.star;
-    const pulse = .9 + .1 * Math.sin(now * .0013) + (state.adventCelebrate ? .1 * Math.sin(now * .0024) : 0);
-    let base = Math.max(12, top.s * 28);
+    const sLit = starIntro(now);
+    const pulse = (.9 + .1 * Math.sin(now * .0013) + (state.adventCelebrate ? .1 * Math.sin(now * .0024) : 0))
+      * sLit * (sLit < 1 ? 1 + Math.sin(sLit * Math.PI) * .55 : 1);
+    let base = Math.max(12, top.s * 28) * (.35 + .65 * sLit);
     let novaAge = 2;
     if (state.novaAt) {
       novaAge = (now - state.novaAt) / 1000;
       if (novaAge >= 0 && novaAge < 1) base *= 1 + Math.sin(novaAge * Math.PI) * .8;
     }
+    if (sLit <= .01) return;
     ctx.save();
     ctx.translate(top.x, top.y);
+    ctx.globalAlpha = sLit;
     ctx.globalCompositeOperation = 'lighter';
 
     const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, base * 4.6);
@@ -1872,14 +2053,24 @@
       ctx.fillRect(p.x - w, p.y - w, w * 2, w * 2);
       ctx.restore();
 
+      // 两根带垂度的细绳：从枝头分叉到相框上沿两角
       ctx.save();
-      ctx.globalAlpha = .38;
-      ctx.strokeStyle = rgba(THEME.palette.garland, .6);
-      ctx.lineWidth = .8;
-      ctx.beginPath();
-      ctx.moveTo(branch.x, branch.y);
-      ctx.lineTo(p.x, p.y + h * .42);
-      ctx.stroke();
+      ctx.globalAlpha = .55;
+      ctx.strokeStyle = rgba(THEME.palette.garland, .75);
+      ctx.lineWidth = .9;
+      const cosT = Math.cos(tilt), sinT = Math.sin(tilt);
+      for (const side of [-1, 1]) {
+        const ax = p.x + side * w * .36 * cosT - (-h / 2) * sinT;
+        const ay = p.y + side * w * .36 * sinT + (-h / 2) * cosT;
+        const mx = (branch.x + ax) / 2, my = (branch.y + ay) / 2 + Math.abs(ay - branch.y) * .12 + 4;
+        ctx.beginPath();
+        ctx.moveTo(branch.x, branch.y);
+        ctx.quadraticCurveTo(mx, my, ax, ay);
+        ctx.stroke();
+        // 绳结小金珠
+        ctx.fillStyle = rgba(THEME.palette.lightGold, .9);
+        ctx.beginPath(); ctx.arc(ax, ay, 1.8, 0, TAU); ctx.fill();
+      }
       ctx.restore();
 
       ctx.save();
@@ -1891,8 +2082,14 @@
       roundRect(ctx, -w / 2, -h / 2, w, h, Math.max(3, w * .035));
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.fillStyle = 'rgba(255,255,255,.5)';
+      // 双层相框边：外金线 + 内细线
+      ctx.strokeStyle = rgba(THEME.palette.garland, .55);
+      ctx.lineWidth = 1.1;
       roundRect(ctx, -w / 2 + 1, -h / 2 + 1, w - 2, h - 2, Math.max(2, w * .03));
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(120,90,40,.28)';
+      ctx.lineWidth = .7;
+      roundRect(ctx, -w / 2 + w * .045, -h / 2 + w * .045, w - w * .09, h - w * .09, Math.max(2, w * .025));
       ctx.stroke();
 
       const iw = w - w * .13;
@@ -1911,7 +2108,17 @@
       ctx.fillStyle = rgba(ink, .72);
       ctx.font = `${Math.max(5, w * .055)}px ui-sans-serif, system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText('MEMORY', 0, h / 2 - w * .075);
+      ctx.fillText('M E M O R Y', 0, h / 2 - w * .075);
+      // 顶部小夹子（木夹 + 金属圈），像夹在绳上
+      const clipW = w * .11, clipH = w * .17;
+      ctx.fillStyle = '#c9a06a';
+      roundRect(ctx, -clipW / 2, -h / 2 - clipH * .55, clipW, clipH, 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(90,60,25,.55)';
+      ctx.fillRect(-clipW / 2, -h / 2 - clipH * .08, clipW, 1.4);
+      ctx.strokeStyle = rgba(THEME.palette.garland, .9);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(0, -h / 2 - clipH * .62, clipW * .34, 0, TAU); ctx.stroke();
       ctx.restore();
 
       state.photoRects.push({ x: p.x - w / 2, y: p.y - h / 2, w, h });
@@ -2079,7 +2286,20 @@
   }
 
   function update(dt, now) {
-    if (!state.dragging && state.autoRotate && !isUiBlocking()) state.targetYaw += dt * .055;
+    if (!state.dragging && !isUiBlocking()) {
+      if (Math.abs(state.yawVel) > .02 || Math.abs(state.pitchVel) > .02) {
+        // 惯性滑行：速度指数衰减，慢慢停下后自然交回自动旋转
+        state.targetYaw += state.yawVel * dt;
+        const nextPitch = clamp(state.targetPitch + state.pitchVel * dt, -.42, .62);
+        if (nextPitch === state.targetPitch) state.pitchVel = 0;
+        state.targetPitch = nextPitch;
+        const decay = Math.exp(-dt * 2.6);
+        state.yawVel *= decay;
+        state.pitchVel *= decay;
+      } else if (state.autoRotate) {
+        state.targetYaw += dt * .055;
+      }
+    }
     state.yaw += (state.targetYaw - state.yaw) * Math.min(1, dt * 8);
     state.pitch += (state.targetPitch - state.pitch) * Math.min(1, dt * 8);
     state.zoom += (state.targetZoom - state.zoom) * Math.min(1, dt * 8);
@@ -2101,20 +2321,30 @@
     }
 
     if (state.burstAt) {
-      const e = (now - state.burstAt) / 1500;
+      const e = (now - state.burstAt) / 1750;
       if (e >= 1) { state.burstAt = 0; state.burstEase = 0; }
-      else state.burstEase = Math.sin(e * Math.PI) * .92;
+      else {
+        // 快出慢回 + 回落末端一点弹性过冲，像被光轻轻弹回来
+        const out = Math.sin(Math.min(1, e * 1.6) * Math.PI / 2);
+        const back = e < .42 ? 1 : 1 - smooth01((e - .42) / .58);
+        state.burstEase = out * back * .92 + Math.sin(e * Math.PI * 2.2) * .045 * (1 - e);
+      }
     }
 
     const storm = now < state.stormUntil;
+    // 轻微风向：缓慢摆动的横风 + 偶尔的阵风，近景雪受风更明显
+    const wind = Math.sin(now * .00011) * 7 + Math.sin(now * .000041 + 1.7) * 5
+      + Math.max(0, Math.sin(now * .00023 + .6)) ** 3 * 14;
     for (const list of [snowBack, snowFront]) {
       for (const s of list) {
+        const depth = s.depth || .7;
         s.y -= s.vy * dt * (storm ? 3 : 1);
-        s.x += Math.sin(now * .0007 * s.sway + s.phase) * 8 * dt + (storm ? -34 * dt : 0);
-        if (s.y < -380 || (storm && s.x < -560)) {
+        s.x += (Math.sin(now * .0007 * s.sway + s.phase) * 8 * depth
+          + wind * depth + (storm ? -34 : 0)) * dt;
+        if (s.y < -380 || s.x < -600 || s.x > 600) {
           s.y = 420;
-          s.x = rand(-520, 520);
-          s.z = rand(-250, 260);
+          s.x = rand(-560, 560);
+          s.z = depth < .7 ? rand(-280, 40) : rand(60, 300);
         }
       }
     }
@@ -2362,6 +2592,7 @@
         const dy = y - gesturePrev.y;
         // 手离镜头越近（palm 越大），同样像素移动对应的角度越小，体验更跟手
         const sens = clamp(palm / .19, .62, 1.55);
+        state.yawVel = 0; state.pitchVel = 0;
         if (Math.abs(dx) > .0042 / sens) state.targetYaw += (dx / sens) * 4.2;
         if (Math.abs(dy) > .0042 / sens) state.targetPitch = clamp(state.targetPitch + (dy / sens) * -3.0, -.42, .62);
       }
@@ -2584,6 +2815,8 @@
       state.dragging = true;
       state.lastX = e.clientX;
       state.lastY = e.clientY;
+      state.yawVel = 0; state.pitchVel = 0;
+      state.lastDragT = performance.now();
     } else if (state.pointers.size === 2) {
       state.moved = true;
       state.wasMulti = true;
@@ -2611,10 +2844,21 @@
     state.lastX = e.clientX; state.lastY = e.clientY;
     state.targetYaw += dx * .0062;
     state.targetPitch = clamp(state.targetPitch + dy * .0042, -.42, .62);
+    // 记录拖动速度（平滑），松手后转为惯性
+    const nowT = performance.now();
+    const dtDrag = Math.max(8, nowT - (state.lastDragT || nowT)) / 1000;
+    state.lastDragT = nowT;
+    state.yawVel = state.yawVel * .55 + clamp(dx * .0062 / dtDrag, -1.7, 1.7) * .45;
+    state.pitchVel = state.pitchVel * .55 + clamp(dy * .0042 / dtDrag, -1.1, 1.1) * .45;
   }, { passive: true });
   function endPointer(e) {
     state.pointers.delete(e.pointerId);
-    if (state.pointers.size === 0) state.dragging = false;
+    if (state.pointers.size === 0) {
+      state.dragging = false;
+      // 停顿后才松手的不算甩动，避免误触发惯性
+      if (performance.now() - (state.lastDragT || 0) > 90) { state.yawVel = 0; state.pitchVel = 0; }
+      if (REDUCED) { state.yawVel = 0; state.pitchVel = 0; }
+    }
     if (state.pointers.size === 1) {
       const only = [...state.pointers.values()][0];
       state.lastX = only.x; state.lastY = only.y;
@@ -2977,11 +3221,13 @@
     musicBtn.setAttribute('aria-pressed', 'false');
     postcardBtn.setAttribute('aria-label', '生成明信片');
     cancelAnimationFrame(rafId);
+    // 点亮仪式与 loader 淡出衔接：星星先亮，灯自下而上逐层亮起
+    state.introAt = REDUCED ? 0 : performance.now() + (params.has('preview') ? 0 : 420);
     rafId = requestAnimationFrame(frame);
     if (params.has('preview')) {
       loader.style.display = 'none';
     } else {
-      setTimeout(() => loader.classList.add('hidden'), 900);
+      setTimeout(() => loader.classList.add('hidden'), 520);
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -3015,6 +3261,8 @@
   window.__xmasDebug.updateAdvent = updateAdvent;
   window.__xmasDebug.exportPostcard = exportPostcard;
   window.__xmasDebug.buildPostcard = buildPostcard;
+  window.__xmasDebug.dailyBlessing = dailyBlessing;
+  window.__xmasDebug.introFactor = introFactor;
   window.__xmasDebug.triggerMeteors = triggerMeteors;
   window.__xmasDebug.sparkBurst = sparkBurst;
   window.__xmasDebug.showToast = showToast;
